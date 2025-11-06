@@ -1,9 +1,14 @@
 import re
 from typing import Iterable, List, Set, Tuple
 
+from biip import ParseError as BiipParseError
+from biip import parse as biip_parse
+
 
 GS = "\x1d"
 _GS_PLACEHOLDER_RE = re.compile(r"_x0*01d_", re.IGNORECASE)
+_VISIBLE_GS = {"␝", "␟"}
+_ESCAPED_GS = {"\\x1d", "\\u001d", "&#29;", "<GS>", "[GS]"}
 _SUPPORTED_AI = {"01", "21"} | {f"{i:02d}" for i in range(91, 100)}
 
 
@@ -12,11 +17,20 @@ def normalize_kiz(s: str) -> str:
     Return a whitespace-free string with GS placeholders normalised.
     Keeps GS characters so downstream parsing can detect original separators.
     """
-    data = re.sub(r"\s+", "", str(s or ""))
-    if not data:
+    raw = str(s or "")
+    if not raw:
         return ""
-    # Excel / copy buffers sometimes encode GS as `_x001D_`
+    data = raw.replace("\ufeff", "")
+    for token in _VISIBLE_GS:
+        data = data.replace(token, GS)
+    for token in _ESCAPED_GS:
+        data = data.replace(token, GS)
     data = _GS_PLACEHOLDER_RE.sub(GS, data)
+    data = data.replace("\r\n", "\n").replace("\r", "")
+    placeholder = "__GS__"
+    data = data.replace(GS, placeholder)
+    data = re.sub(r"\s+", "", data)
+    data = data.replace(placeholder, GS)
     return data
 
 
@@ -26,100 +40,37 @@ def strip_gs_separators(s: str) -> str:
     return "".join(ai + value for ai, value in segments)
 
 
-def _advance_to_next_ai(data: str, pos: int) -> int:
-    """
-    Find the index of the next AI or GS starting from `pos`.
-    Returns the index where the AI begins (or len(data) if none found).
-    """
-    length = len(data)
-    j = pos
-    while j < length:
-        ch = data[j]
-        if ch == GS:
-            break
-        nxt = data[j:j + 2]
-        if len(nxt) == 2 and nxt.isdigit() and nxt in _SUPPORTED_AI:
-            break
-        j += 1
-    return j
-
-
 def _split_gs1_segments(kiz: str) -> List[Tuple[str, str]]:
     data = normalize_kiz(kiz)
-    if GS not in data:
-        if not data.startswith("01"):
-            raise ValueError("KIZ must start with AI 01")
-        if len(data) < 16:
-            raise ValueError("AI 01 expects 14 numeric digits")
-        gtin = data[2:16]
-        if not gtin.isdigit():
-            raise ValueError("AI 01 expects 14 numeric digits")
-        rest = data[16:]
-        if not rest.startswith("21"):
-            raise ValueError("KIZ must contain AI 21")
-        rest = rest[2:]
-        segments = [("01", gtin)]
+    if not data:
+        raise ValueError("empty KIZ value")
 
-        crypto_key = ""
-        crypto_tail = ""
-        if len(rest) >= 52:
-            serial_len = len(rest) - 52
-            serial = rest[:serial_len]
-            ai_91 = rest[serial_len:serial_len + 2]
-            crypto_key = rest[serial_len + 2:serial_len + 6]
-            ai_92 = rest[serial_len + 6:serial_len + 8]
-            crypto_tail = rest[serial_len + 8:]
-            if ai_91 != "91" or ai_92 != "92":
-                raise ValueError("unsupported GS1 layout without separators")
-        else:
-            serial = rest
+    try:
+        result = biip_parse(data, separator_chars=(GS,))
+    except BiipParseError as exc:
+        raise ValueError(str(exc)) from exc
 
-        if not serial:
-            raise ValueError("AI 21 value is empty")
-        if len(serial) > 20:
-            raise ValueError("AI 21 value is too long")
-        segments.append(("21", serial))
+    msg = result.gs1_message
+    if msg is None:
+        raise ValueError("not a GS1 message")
 
-        if crypto_key or crypto_tail:
-            if len(crypto_key) != 4 or len(crypto_tail) != 44:
-                raise ValueError("AI 91/92 value is empty")
-            segments.append(("91", crypto_key))
-            segments.append(("92", crypto_tail))
-
-        return segments
     segments: List[Tuple[str, str]] = []
-    i = 0
-    length = len(data)
-
-    while i < length:
-        if data[i] == GS:
-            i += 1
-            continue
-
-        if i + 2 > length or not data[i:i + 2].isdigit():
-            raise ValueError("invalid GS1 AI prefix")
-
-        ai = data[i:i + 2]
+    for elem in msg.element_strings:
+        ai = elem.ai.ai
+        value = elem.value or ""
         if ai not in _SUPPORTED_AI:
             raise ValueError("unsupported GS1 AI")
-        i += 2
-
         if ai == "01":
-            value = data[i:i + 14]
             if len(value) != 14 or not value.isdigit():
                 raise ValueError("AI 01 expects 14 numeric digits")
-            i += 14
+        elif ai == "21":
+            if not value:
+                raise ValueError("AI 21 value is empty")
+            if len(value) > 20:
+                raise ValueError("AI 21 value is too long")
         else:
-            start = i
-            next_idx = _advance_to_next_ai(data, start)
-            value = data[start:next_idx]
-            i = next_idx
-            if i < length and data[i] == GS:
-                i += 1
-
             if not value:
                 raise ValueError(f"AI {ai} value is empty")
-
         segments.append((ai, value))
 
     return segments
