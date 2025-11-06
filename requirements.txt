@@ -1,0 +1,12 @@
+aiogram>=3,<4
+pandas
+openpyxl
+pdfplumber
+pillow
+reportlab
+requests
+python-dotenv
+urllib3
+bcrypt
+cryptography
+pylibdmtx
