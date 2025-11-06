@@ -532,7 +532,7 @@ def collecting_kiz_text(store: InMemorySessionStore, chat_id: int, text: str) ->
         sess.setdefault("manual_ready", {})[t] = True
         store.set(chat_id, sess)
         return _payload([
-            {"text": "Ок, пришли КИЗ *по одному в строке* одним сообщением или вложи .txt/.xlsx с одной колонкой:\n`01..21..91..\n01..21..91..\n...`\nФормат — полный код с криптохвостом.", "parse_mode": "Markdown", "reply_markup": kb_main()}
+            {"text": "Ок, пришли КИЗ *по одному в строке* одним сообщением или вложи .txt/.xlsx с одной колонкой:\n`01..21..91..\n01..21..91..\n...`\nФормат — полный код с криптохвостом, символы GS не нужны.", "parse_mode": "Markdown", "reply_markup": kb_main()}
         ])
 
     entries = _split_manual_entries(txt_raw)
@@ -555,8 +555,11 @@ def collecting_kiz_lines(store: InMemorySessionStore, chat_id: int, lines: Any) 
         return reset_session(store, chat_id)
 
     t = sess["current_type"]
-    sess.setdefault("manual_ready", {})[t] = True
-    store.set(chat_id, sess)
+    manual_flags = sess.setdefault("manual_ready", {})
+    if not manual_flags.get(t):
+        return _payload([
+            {"text": "Сначала напиши `manual`, затем пришли КИЗ списком или приложи .txt/.xlsx с одной колонкой.", "reply_markup": kb_main()}
+        ], next_state=Steps.collecting_kiz)
 
     entries = _split_manual_entries(lines)
     if not entries:

@@ -22,7 +22,7 @@ from openpyxl import load_workbook
 from openpyxl.styles import Border, Side
 
 from ..utils.helpers import mm_to_pts
-from .kiz_assigner import strip_gs_separators
+from .kiz_assigner import strip_gs_separators, human_readable_kiz
 
 
 def _register_fonts_for_pdf():
@@ -227,7 +227,16 @@ def build_picking_pdf(
 
 
 def draw_datamatrix_on_canvas(c: canvas.Canvas, kiz_full: str, kiz_human: str, w_pts: float, h_pts: float):
-    kiz_norm = strip_gs_separators(kiz_full)
+    raw_value = kiz_full or ""
+    if not raw_value:
+        return
+    try:
+        kiz_norm = strip_gs_separators(raw_value)
+    except ValueError:
+        kiz_norm = raw_value.replace("\x1d", "")
+    if not kiz_norm:
+        return
+
     dm = createBarcodeDrawing("ECC200DataMatrix", value=kiz_norm, humanReadable=False)
 
     orig_w, orig_h = float(dm.width), float(dm.height)
@@ -252,7 +261,11 @@ def draw_datamatrix_on_canvas(c: canvas.Canvas, kiz_full: str, kiz_human: str, w
 
     try:
         c.setFont("Helvetica", 6)
-        c.drawCentredString(0, -h_pts / 2.0 + 2 * mm, kiz_human or kiz_norm)
+        try:
+            display = human_readable_kiz(kiz_norm)
+        except ValueError:
+            display = (kiz_human or kiz_norm).replace("\x1d", "")
+        c.drawCentredString(0, -h_pts / 2.0 + 2 * mm, display)
     except Exception:
         pass
 
@@ -339,6 +352,12 @@ def write_filled_excel(raw_path: Path, filled_path: Path, idx_map: dict):
         kiz_col_idx = 3
 
     for ridx, kz in idx_map.items():
-        ws.cell(row=ridx + 2, column=kiz_col_idx, value=kz)
+        value = kz or ""
+        if value:
+            try:
+                value = strip_gs_separators(value)
+            except ValueError:
+                value = value.replace("\x1d", "")
+        ws.cell(row=ridx + 2, column=kiz_col_idx, value=value)
 
     wb.save(filled_path)

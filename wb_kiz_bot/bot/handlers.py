@@ -1,3 +1,4 @@
+import asyncio
 from pathlib import Path
 from typing import Any, Dict
 
@@ -430,5 +431,6 @@ def register_handlers(dp: Dispatcher, store: InMemorySessionStore):
         await _send_payload(message, state, payload)
         if finalize_now:
             await message.answer("Принял.\n\nФормирую файлы…", reply_markup=kb_main())
-            final_payload = session_flow.finalize_and_build(store, message.chat.id)
+            loop = asyncio.get_running_loop()
+            final_payload = await loop.run_in_executor(None, session_flow.finalize_and_build, store, message.chat.id)
             await _send_payload(message, state, final_payload)
